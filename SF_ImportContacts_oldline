@@ -1,0 +1,4 @@
+ strSOQL = "SELECT Id, FirstName, LastName " & _
+              "FROM Contact " & _
+              "ORDER BY LastName, FirstName, Id " & _
+              "LIMIT 10"
