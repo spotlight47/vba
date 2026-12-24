@@ -1,0 +1,172 @@
+
+Public Function SF_RefreshAccessToken() As Boolean
+
+    Dim http As Object
+    Dim json As Object
+
+    Dim strBody As String
+    Dim strError As String
+
+    Dim strNewAccessToken As String
+    Dim strNewRefreshToken As String
+    Dim strNewInstanceURL As String
+
+    On Error GoTo ErrorHandler
+
+    ' Verify that a refresh token is available.
+
+    If Len(m_RefreshToken) = 0 Then
+
+        Err.Raise vbObjectError + 1501, _
+            "SF_RefreshAccessToken", _
+            "No refresh token available."
+
+    End If
+
+    ' Construct the token renewal request.
+
+    strBody = "grant_type=refresh_token"
+
+    strBody = strBody & _
+        "&client_id=" & SF_URLEncode(SF_CLIENT_ID)
+
+    strBody = strBody & _
+        "&refresh_token=" & _
+        SF_URLEncode(m_RefreshToken)
+
+    ' Create the HTTP request.
+
+    Set http = CreateObject( _
+        "MSXML2.ServerXMLHTTP.6.0")
+
+    http.setTimeouts 10000, 10000, 10000, 30000
+
+    http.Open "POST", SF_TokenURL(), False
+
+    http.setRequestHeader "Content-Type", _
+        "application/x-www-form-urlencoded"
+
+    http.setRequestHeader "Accept", _
+        "application/json"
+
+    Debug.Print String(60, "-")
+    Debug.Print "Salesforce Token Renewal"
+    Debug.Print String(60, "-")
+
+    http.send strBody
+
+    Debug.Print "HTTP Status: " & http.Status
+
+    ' Check for an unsuccessful response.
+
+    If http.Status <> 200 Then
+
+        strError = "Token renewal failed. HTTP " & _
+            http.Status
+
+        Set json = JsonConverter.ParseJson( _
+            http.responseText)
+
+        If json.Exists("error") Then
+
+            strError = strError & _
+                " | " & json("error")
+
+        End If
+
+        Err.Raise vbObjectError + 1502, _
+            "SF_RefreshAccessToken", _
+            strError
+
+    End If
+
+    ' Parse the successful response.
+
+    Set json = JsonConverter.ParseJson( _
+        http.responseText)
+
+    If Not json.Exists("access_token") Then
+
+        Err.Raise vbObjectError + 1503, _
+            "SF_RefreshAccessToken", _
+            "New access token missing."
+
+    End If
+
+    strNewAccessToken = CStr(json("access_token"))
+
+    If Len(strNewAccessToken) = 0 Then
+
+        Err.Raise vbObjectError + 1504, _
+            "SF_RefreshAccessToken", _
+            "New access token is empty."
+
+    End If
+
+    ' Retain the existing instance URL unless
+    ' Salesforce provides a replacement.
+
+    strNewInstanceURL = m_InstanceURL
+
+    If json.Exists("instance_url") Then
+
+        strNewInstanceURL = _
+            CStr(json("instance_url"))
+
+    End If
+
+    ' Handle refresh token rotation.
+
+    strNewRefreshToken = m_RefreshToken
+
+    If json.Exists("refresh_token") Then
+
+        If Len(CStr(json("refresh_token"))) > 0 Then
+
+            strNewRefreshToken = _
+                CStr(json("refresh_token"))
+
+        End If
+
+    End If
+
+    Debug.Print "Refresh token rotated: " & _
+        CStr(StrComp(strNewRefreshToken, _
+        m_RefreshToken, vbBinaryCompare) <> 0)
+
+    ' Update our authentication variables.
+
+    m_AccessToken = strNewAccessToken
+    m_RefreshToken = strNewRefreshToken
+    m_InstanceURL = strNewInstanceURL
+
+    Debug.Print "Access token received: True"
+    Debug.Print "Refresh token available: " & _
+        CStr(Len(m_RefreshToken) > 0)
+
+    Debug.Print "Token renewal successful."
+    Debug.Print String(60, "-")
+
+    SF_RefreshAccessToken = True
+
+CleanExit:
+
+    strBody = ""
+    strNewAccessToken = ""
+    strNewRefreshToken = ""
+
+    Set json = Nothing
+    Set http = Nothing
+
+    Exit Function
+
+ErrorHandler:
+
+    Debug.Print "Error Number: " & Err.Number
+    Debug.Print "Error Description: " & Err.Description
+
+    SF_RefreshAccessToken = False
+
+    Resume CleanExit
+
+End Function
