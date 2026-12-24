@@ -1,0 +1,80 @@
+Public Function SF_Query( _
+    ByVal SOQL As String) As Collection
+
+    Dim http As Object
+    Dim json As Object
+    Dim strURL As String
+
+    ' Verify that we have an access token.
+
+    If Not SF_HasAccessToken() Then
+
+        Err.Raise vbObjectError + 1401, _
+            "SF_Query", _
+            "Salesforce authentication required."
+
+    End If
+
+    ' Construct the Salesforce query URL.
+
+    strURL = SF_GetInstanceURL() & _
+        "/services/data/" & SF_API_VERSION & _
+        "/query/?q=" & SF_URLEncode(SOQL)
+
+    ' Create the HTTP request.
+
+    Set http = CreateObject("MSXML2.ServerXMLHTTP.6.0")
+
+    http.setTimeouts 10000, 10000, 10000, 30000
+
+    http.Open "GET", strURL, False
+
+    http.setRequestHeader "Authorization", _
+        "Bearer " & SF_GetAccessToken()
+
+    http.setRequestHeader "Accept", _
+        "application/json"
+
+    ' Submit the query.
+
+    http.send
+
+    Debug.Print "HTTP Status: " & http.Status
+
+    ' Verify that Salesforce accepted the request.
+
+    If http.Status <> 200 Then
+
+        Err.Raise vbObjectError + 1402, _
+            "SF_Query", _
+            "Salesforce query failed. HTTP Status: " & _
+            http.Status
+
+    End If
+
+    ' Parse the JSON response.
+
+    Set json = JsonConverter.ParseJson(http.responseText)
+
+    Debug.Print "Total records: " & json("totalSize")
+    Debug.Print "Query complete: " & json("done")
+
+    ' Prevent silent retrieval of incomplete results.
+
+    If Not CBool(json("done")) Then
+
+        Err.Raise vbObjectError + 1403, _
+            "SF_Query", _
+            "Additional query pages exist. " & _
+            "Pagination is not yet implemented."
+
+    End If
+
+    ' Return the collection of Salesforce records.
+
+    Set SF_Query = json("records")
+
+    Set json = Nothing
+    Set http = Nothing
+
+End Function
