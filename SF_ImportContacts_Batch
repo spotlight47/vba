@@ -1,0 +1,202 @@
+
+Public Sub SF_ImportContacts()
+
+    Const BATCH_SIZE As Long = 1000
+
+    Dim ws As DAO.Workspace
+    Dim db As DAO.Database
+    Dim rs As DAO.Recordset
+
+    Dim records As Collection
+    Dim record As Variant
+    Dim strSOQL As String
+
+    Dim lngInserted As Long
+    Dim lngUpdated As Long
+    Dim lngProcessed As Long
+
+    Dim lngBatchInserted As Long
+    Dim lngBatchUpdated As Long
+    Dim lngBatchCount As Long
+    Dim lngBatchNumber As Long
+
+    Dim dtImported As Date
+    Dim dtStarted As Date
+    Dim blnTransaction As Boolean
+
+    Dim lngError As Long
+    Dim strError As String
+
+    On Error GoTo ErrorHandler
+
+    dtStarted = Now()
+
+    ' Retrieve all Salesforce Contacts.
+
+    strSOQL = "SELECT Id, FirstName, LastName " & _
+              "FROM Contact " & _
+              "ORDER BY Id"
+
+    Set records = SF_Query(strSOQL)
+
+    ' Initialize Access database objects.
+
+    Set ws = DBEngine.Workspaces(0)
+    Set db = CurrentDb
+
+    Set rs = db.OpenRecordset( _
+        "tblSF_Contact", dbOpenDynaset)
+
+    dtImported = Now()
+
+    Debug.Print String(60, "-")
+    Debug.Print "Salesforce Contact Import"
+    Debug.Print "Batch size: " & BATCH_SIZE
+    Debug.Print String(60, "-")
+
+    For Each record In records
+
+        ' Begin a new batch transaction if needed.
+
+        If Not blnTransaction Then
+
+            ws.BeginTrans
+            blnTransaction = True
+
+        End If
+
+        ' Locate the existing Contact.
+
+        rs.FindFirst "[Id] = '" & _
+            Replace(CStr(record("Id")), "'", "''") & "'"
+
+        If rs.NoMatch Then
+
+            rs.AddNew
+
+            rs!Id = record("Id")
+
+            lngBatchInserted = lngBatchInserted + 1
+
+        Else
+
+            rs.Edit
+
+            lngBatchUpdated = lngBatchUpdated + 1
+
+        End If
+
+        ' Populate the Contact fields.
+
+        rs!FirstName = record("FirstName")
+        rs!LastName = record("LastName")
+        rs!ImportedAt = dtImported
+
+        rs.Update
+
+        lngBatchCount = lngBatchCount + 1
+
+        ' Commit when the batch is full.
+
+        If lngBatchCount >= BATCH_SIZE Then
+
+            ws.CommitTrans
+            blnTransaction = False
+
+            lngBatchNumber = lngBatchNumber + 1
+
+            lngInserted = lngInserted + lngBatchInserted
+            lngUpdated = lngUpdated + lngBatchUpdated
+            lngProcessed = lngProcessed + lngBatchCount
+
+            Debug.Print "Batch " & lngBatchNumber & _
+                " committed | Records processed: " & _
+                lngProcessed & " of " & records.Count
+
+            lngBatchCount = 0
+            lngBatchInserted = 0
+            lngBatchUpdated = 0
+
+        End If
+
+    Next record
+
+    ' Commit the final partial batch.
+
+    If blnTransaction Then
+
+        ws.CommitTrans
+        blnTransaction = False
+
+        lngBatchNumber = lngBatchNumber + 1
+
+        lngInserted = lngInserted + lngBatchInserted
+        lngUpdated = lngUpdated + lngBatchUpdated
+        lngProcessed = lngProcessed + lngBatchCount
+
+        Debug.Print "Batch " & lngBatchNumber & _
+            " committed | Records processed: " & _
+            lngProcessed & " of " & records.Count
+
+    End If
+
+    ' Display final import statistics.
+
+    Debug.Print String(60, "-")
+    Debug.Print "Records retrieved: " & records.Count
+    Debug.Print "Records inserted: " & lngInserted
+    Debug.Print "Records updated: " & lngUpdated
+    Debug.Print "Records committed: " & lngProcessed
+    Debug.Print "Batches committed: " & lngBatchNumber
+
+    Debug.Print "Elapsed seconds: " & _
+        DateDiff("s", dtStarted, Now())
+
+    Debug.Print "Import completed: " & Now()
+    Debug.Print "Import successful."
+    Debug.Print String(60, "-")
+
+CleanExit:
+
+    On Error Resume Next
+
+    If Not rs Is Nothing Then rs.Close
+
+    Set rs = Nothing
+    Set db = Nothing
+    Set ws = Nothing
+    Set records = Nothing
+
+    Exit Sub
+
+ErrorHandler:
+
+    lngError = Err.Number
+    strError = Err.Description
+
+    Debug.Print "Error Number: " & lngError
+    Debug.Print "Error Description: " & strError
+
+    On Error Resume Next
+
+    If blnTransaction Then
+
+        Err.Clear
+        ws.Rollback
+
+        If Err.Number = 0 Then
+            Debug.Print "Current batch rolled back."
+        Else
+            Debug.Print "Rollback failed: " & Err.Number
+        End If
+
+    End If
+
+    Debug.Print "Previously committed records: " & _
+        lngProcessed
+
+    Debug.Print "Import unsuccessful."
+
+    Resume CleanExit
+
+End Sub
