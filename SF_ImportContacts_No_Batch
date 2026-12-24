@@ -1,0 +1,120 @@
+Public Sub SF_ImportContacts()
+
+    Dim ws As DAO.Workspace
+    Dim db As DAO.Database
+    Dim rs As DAO.Recordset
+
+    Dim records As Collection
+    Dim record As Variant
+    Dim strSOQL As String
+
+    Dim lngInserted As Long
+    Dim lngUpdated As Long
+
+    Dim dtImported As Date
+    Dim blnTransaction As Boolean
+
+    On Error GoTo ErrorHandler
+
+    ' Retrieve Salesforce records.
+
+   strSOQL = "SELECT Id, FirstName, LastName " & _
+          "FROM Contact " & _
+          "ORDER BY Id"
+
+    Set records = SF_Query(strSOQL)
+
+    ' Initialize Access database objects.
+
+    Set ws = DBEngine.Workspaces(0)
+    Set db = CurrentDb
+
+    Set rs = db.OpenRecordset( _
+        "tblSF_Contact", dbOpenDynaset)
+
+    dtImported = Now()
+
+    ' Begin database transaction.
+
+    ws.BeginTrans
+    blnTransaction = True
+
+    For Each record In records
+
+        ' Determine whether the Contact already exists.
+
+        rs.FindFirst "[Id] = '" & _
+            Replace(CStr(record("Id")), "'", "''") & "'"
+
+        If rs.NoMatch Then
+
+            rs.AddNew
+
+            rs!Id = record("Id")
+
+            lngInserted = lngInserted + 1
+
+        Else
+
+            rs.Edit
+
+            lngUpdated = lngUpdated + 1
+
+        End If
+
+        ' Populate the Contact fields.
+
+        rs!FirstName = record("FirstName")
+        rs!LastName = record("LastName")
+        rs!ImportedAt = dtImported
+
+        rs.Update
+
+    Next record
+
+    ' Commit database changes.
+
+    ws.CommitTrans
+    blnTransaction = False
+
+    Debug.Print String(60, "-")
+    Debug.Print "Salesforce Contact Import"
+    Debug.Print String(60, "-")
+
+    Debug.Print "Records retrieved: " & records.Count
+    Debug.Print "Records inserted: " & lngInserted
+    Debug.Print "Records updated: " & lngUpdated
+    Debug.Print "Import completed: " & Now()
+    Debug.Print "Import successful."
+
+    Debug.Print String(60, "-")
+
+CleanExit:
+
+    On Error Resume Next
+
+    If Not rs Is Nothing Then rs.Close
+
+    Set rs = Nothing
+    Set db = Nothing
+    Set ws = Nothing
+    Set records = Nothing
+
+    Exit Sub
+
+ErrorHandler:
+
+    Debug.Print "Error Number: " & Err.Number
+    Debug.Print "Error Description: " & Err.Description
+
+    If blnTransaction Then
+
+        ws.Rollback
+
+        Debug.Print "Database transaction rolled back."
+
+    End If
+
+    Resume CleanExit
+
+End Sub
